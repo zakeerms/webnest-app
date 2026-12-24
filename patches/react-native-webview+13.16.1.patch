@@ -1,0 +1,84 @@
+diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+index f83033b..6f4be68 100644
+--- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
++++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+@@ -15,7 +15,9 @@ import android.webkit.CookieManager
+ import android.webkit.DownloadListener
+ import android.webkit.WebSettings
+ import android.webkit.WebView
++import androidx.webkit.ProfileStore
+ import androidx.webkit.WebSettingsCompat
++import androidx.webkit.WebViewCompat
+ import androidx.webkit.WebViewFeature
+ import com.facebook.react.bridge.ReadableArray
+ import com.facebook.react.bridge.ReadableMap
+@@ -60,7 +62,27 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+         "Cannot download files as permission was denied. Please provide permission to write to storage, in order to download files."
+ 
+     fun createRNCWebViewInstance(context: ThemedReactContext): RNCWebView {
+-        return RNCWebView(context)
++        val webView = RNCWebView(context)
++        applyWebNestSession(webView)
++        return webView
++    }
++
++    // WebNest patch: "Separate sign-in" apps get their own WebView profile (cookies and
++    // site data). A profile can only be set before the WebView is used, so the app names
++    // it in a system property (WebNestShortcutsModule.setNextWebSession) ahead of time.
++    private fun applyWebNestSession(webView: RNCWebView) {
++        val profileName = System.getProperty("webnest.webSession")
++        if (profileName.isNullOrEmpty()) {
++            return
++        }
++        try {
++            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
++                ProfileStore.getInstance().getOrCreateProfile(profileName)
++                WebViewCompat.setProfile(webView, profileName)
++            }
++        } catch (e: Throwable) {
++            Log.w(TAG, "Could not apply WebNest session profile", e)
++        }
+     }
+ 
+     fun createViewInstance(context: ThemedReactContext): RNCWebViewWrapper {
+@@ -111,7 +133,17 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+             try {
+                 urlObj = URL(url)
+                 val baseUrl = urlObj.protocol + "://" + urlObj.host
+-                val cookie = CookieManager.getInstance().getCookie(baseUrl)
++                // WebNest patch: use the cookies of the WebView's own profile.
++                val cookieManager = try {
++                    if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
++                        WebViewCompat.getProfile(webView).cookieManager
++                    } else {
++                        CookieManager.getInstance()
++                    }
++                } catch (e: Throwable) {
++                    CookieManager.getInstance()
++                }
++                val cookie = cookieManager.getCookie(baseUrl)
+                 request.addRequestHeader("Cookie", cookie)
+             } catch (e: MalformedURLException) {
+                 Log.w(TAG, "Error getting cookie for DownloadManager", e)
+diff --git a/node_modules/react-native-webview/apple/RNCWebViewImpl.m b/node_modules/react-native-webview/apple/RNCWebViewImpl.m
+index 7f5c24d..f32e6d3 100644
+--- a/node_modules/react-native-webview/apple/RNCWebViewImpl.m
++++ b/node_modules/react-native-webview/apple/RNCWebViewImpl.m
+@@ -464,6 +464,17 @@ RCTAutoInsetsProtocol>
+   } else if (_cacheEnabled) {
+     wkWebViewConfig.websiteDataStore = [WKWebsiteDataStore defaultDataStore];
+   }
++  // WebNest patch: "Separate sign-in" apps get their own website data store (cookies and
++  // site data). The app names it ahead of time (WebNestShortcuts.setNextWebSession).
++  const char *webNestSession = getenv("WEBNEST_WEB_SESSION");
++  if (!_incognito && webNestSession != NULL) {
++    if (@available(iOS 17.0, macOS 14.0, *)) {
++      NSUUID *identifier = [[NSUUID alloc] initWithUUIDString:[NSString stringWithUTF8String:webNestSession]];
++      if (identifier != nil) {
++        wkWebViewConfig.websiteDataStore = [WKWebsiteDataStore dataStoreForIdentifier:identifier];
++      }
++    }
++  }
+   if(self.useSharedProcessPool) {
+     wkWebViewConfig.processPool = [[RNCWKProcessPoolManager sharedManager] sharedProcessPool];
+   }

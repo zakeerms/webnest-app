@@ -1,0 +1,6 @@
+# Copy this file to android/key.properties (git-ignored) and fill in the two passwords.
+# The keystore itself lives at android/app/webnest-release-key.jks (also git-ignored).
+storeFile=webnest-release-key.jks
+storePassword=YOUR_KEYSTORE_PASSWORD
+keyAlias=webnest-key
+keyPassword=YOUR_KEYSTORE_PASSWORD
